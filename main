@@ -1,0 +1,203 @@
+import random
+import numpy as np
+from numpy.linalg import norm, svd
+
+docs_minhash = [
+    "the cat sat on the mat",
+    "the dog sat on the mat",
+    "the cat chased the dog"
+]
+
+'''
+docs_tfidf = [
+    "this is a cat",
+    "this is a dog",
+    "cats and dogs are animals",
+    "the dog chased the cat"
+]
+'''
+
+docs_tfidf = docs_svd = docs_minhash  # Same as MinHash docs
+
+def get_shingles(doc, k=2):
+    words = doc.split()
+    return {" ".join(words[i:i+k]) for i in range(len(words)-k+1)}
+
+def jaccard_sim(set1, set2):
+    return len(set1 & set2) / len(set1 | set2)
+
+def tfidf_matrix(docs):
+    words = list(set(" ".join(docs).split()))
+    tf = np.array([[d.split().count(w) for w in words] for d in docs])
+    idf = np.log(len(docs) / (np.count_nonzero(tf, axis=0)))
+    return tf * idf, words
+
+def cosine_sim(v1, v2):
+    return np.dot(v1, v2) / (norm(v1) * norm(v2))
+
+def euclidean_dist(v1, v2):
+    return norm(v1 - v2)
+
+k = 2
+doc_shingles = [get_shingles(d, k) for d in docs_minhash]
+shingles = list(set().union(*doc_shingles))
+
+# --- Shingle–Document Matrix ---
+sd_matrix = np.array([[1 if sh in doc_shingles[j] else 0 for j in range(len(docs_minhash))] for sh in shingles])
+print("=== Shingle–Document Matrix ===")
+print(sd_matrix)
+
+# --- MinHash Signature Matrix ---
+num_hashes = 5
+signature = np.full((num_hashes, len(docs_minhash)), np.inf)
+rows = list(range(len(shingles)))
+
+for i in range(num_hashes):
+    perm = random.sample(rows, len(rows))
+    for col in range(len(docs_minhash)):
+        for row in perm:
+            if sd_matrix[row, col] == 1:
+                signature[i, col] = row
+                break
+
+print("\n=== MinHash Signature Matrix ===")
+print(signature)
+
+# --- MinHash Similarities ---
+def minhash_sim(col1, col2):
+    return np.mean(signature[:, col1] == signature[:, col2])
+
+'''
+print("\n=== MinHash Similarities ===")
+for i in range(len(docs_minhash)):
+    for j in range(i+1, len(docs_minhash)):
+        print(f"Doc{i+1} vs Doc{j+1}: {minhash_sim(i,j):.4f}")
+'''
+
+# Pairwise MinHash Similarity Matrix
+num_docs = len(docs_minhash)
+minhash_sim_matrix = np.zeros((num_docs, num_docs))
+
+for i in range(num_docs):
+    for j in range(num_docs):
+        minhash_sim_matrix[i, j] = minhash_sim(i, j)
+
+print("\n=== Pairwise MinHash Similarity Matrix ===")
+print(minhash_sim_matrix)
+
+tfidf, words = tfidf_matrix(docs_tfidf)
+
+# --- TF-IDF Matrix ---
+print("\n=== TF-IDF Matrix ===")
+print(tfidf)
+
+# --- Cosine Similarities ---
+print("\n=== Cosine Similarities ===")
+for i in range(len(docs_tfidf)):
+    for j in range(i+1, len(docs_tfidf)):
+        print(f"Doc{i+1} vs Doc{j+1}: {cosine_sim(tfidf[i], tfidf[j]):.4f}")
+
+# --- Euclidean Distances ---
+print("\n=== Euclidean Distances ===")
+for i in range(len(docs_tfidf)):
+    for j in range(i+1, len(docs_tfidf)):
+        print(f"Doc{i+1} vs Doc{j+1}: {euclidean_dist(tfidf[i], tfidf[j]):.4f}")
+
+vocab = list(set(" ".join(docs_svd).split()))
+td_matrix = np.array([[d.split().count(w) for d in docs_svd] for w in vocab])
+
+# --- Vocabulary & Term-Document Matrix ---
+print("\n=== Vocabulary ===")
+print(vocab)
+print("\n=== Term-Document Matrix ===")
+print(td_matrix)
+
+# --- SVD Decomposition ---
+U, S, Vt = svd(td_matrix)
+print("\n=== U (Left Singular Vectors) ===")
+print(U)
+print("\n=== S (Singular Values) ===")
+print(S)
+print("\n=== Vt (Right Singular Vectors) ===")
+print(Vt)
+
+# --- Jaccard Duplicates ---
+jaccard_thresh = 0.5
+jaccard_dup = [(i,j,docs_minhash[i],docs_minhash[j])
+               for i in range(len(doc_shingles))
+               for j in range(i+1,len(doc_shingles))
+               if jaccard_sim(doc_shingles[i], doc_shingles[j]) >= jaccard_thresh]
+print("\nDuplicates based on Jaccard Similarity:", jaccard_dup)
+
+# --- Cosine Duplicates ---
+cosine_thresh = 0.7
+cosine_dup = [(i,j,docs_tfidf[i],docs_tfidf[j])
+              for i in range(len(docs_tfidf))
+              for j in range(i+1,len(docs_tfidf))
+              if cosine_sim(tfidf[i], tfidf[j]) >= cosine_thresh]
+print("\nDuplicates based on Cosine Similarity:", cosine_dup)
+
+# --- Euclidean Duplicates ---
+euclidean_thresh = 2.0
+euclidean_dup = [(i,j,docs_tfidf[i],docs_tfidf[j])
+                 for i in range(len(docs_tfidf))
+                 for j in range(i+1,len(docs_tfidf))
+                 if euclidean_dist(tfidf[i], tfidf[j]) <= euclidean_thresh]
+print("\nDuplicates based on Euclidean Distance:", euclidean_dup)
+
+#--------------------------------------------------------------------------------
+
+import numpy as np
+
+def pagerank(graph, alpha=0.85, tol=1e-6, max_iter=100):
+    # Step 0: Create mapping between node labels and indices
+    nodes = list(graph.keys())
+    node_to_idx = {node: i for i, node in enumerate(nodes)}
+    idx_to_node = {i: node for node, i in node_to_idx.items()}
+    n = len(nodes)
+
+    # Step 1: Build adjacency matrix
+    adj_matrix = np.zeros((n, n))
+    for u, neighbors in graph.items():
+        u_idx = node_to_idx[u]
+        for v in neighbors:
+            v_idx = node_to_idx[v]
+            adj_matrix[u_idx, v_idx] = 1
+
+    # Step 2: Construct hyperlink matrix H
+    H = np.zeros((n, n))
+    for i in range(n):
+        out_links = np.sum(adj_matrix[i])
+        if out_links > 0:
+            H[i] = adj_matrix[i] / out_links
+
+    # Step 3: Fix dangling nodes
+    for i in range(n):
+        if np.sum(H[i]) == 0:
+            H[i] = np.ones(n) / n
+
+    # Step 4: Google matrix G
+    G = alpha * H + (1 - alpha) * (np.ones((n, n)) / n)
+
+    # Step 5: Power iteration
+    rank = np.ones(n) / n
+    for _ in range(max_iter):
+        new_rank = rank @ G
+        if np.linalg.norm(new_rank - rank, 1) < tol:
+            break
+        rank = new_rank
+
+    # Map results back to original labels
+    return {idx_to_node[i]: float(rank[i]) for i in range(n)}
+
+
+# Example with string labels
+graph = {
+    "this is node 0": ["i have a dog"],
+    "i have a dog": ["another sentence"],
+    "another sentence": ["this is node 0"]
+}
+
+pagerank_scores = pagerank(graph)
+print("PageRank Scores:", pagerank_scores)
+print("Sum of scores:", sum(pagerank_scores.values()))
